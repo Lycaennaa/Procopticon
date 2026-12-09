@@ -20,7 +20,7 @@ final class AlertMonitor {
     static let maxPerMinute = 5
 
     func start() {
-        subscription = ProcessStore.shared.didSampleSnapshot
+        subscription = ProcessStore.shared.didSample
             .receive(on: RunLoop.main)
             .sink { [weak self] items in self?.evaluate(items: items) }
         settingsSubscription = AppSettings.shared.$alertRules

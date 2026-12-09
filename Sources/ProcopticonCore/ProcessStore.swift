@@ -358,10 +358,10 @@ public final class ProcessStore: ObservableObject {
 
     @Published public private(set) var revision = 0
     @Published public var paused = false
-    /// Sent on the main thread after a published snapshot includes a completed process sample.
-    public let didSample = PassthroughSubject<Void, Never>()
-    /// Emits every completed sample snapshot, including one superseded by a newer view rebuild.
-    public let didSampleSnapshot = PassthroughSubject<[ProcessItem], Never>()
+    /// Sent on the main thread after each sample (not after re-filtering), with every process it
+    /// found. Sent even when a rebuild requested meanwhile supersedes the sample's snapshot, whose
+    /// processes then never reach `items`.
+    public let didSample = PassthroughSubject<[ProcessItem], Never>()
     /// Published snapshot (main thread).
     public private(set) var items: [ProcessKey: ProcessItem] = [:]
     /// The same items by PID; a live process wins a PID over an exited one (see `treeIndex`).
@@ -531,8 +531,8 @@ public final class ProcessStore: ObservableObject {
                 self.sampling = false
                 self.lastError = error
                 self.system.update(sys, processes: snapshot.items.values, interfaceBaseline: interfaceBaseline)
-                self.publish(snapshot, generation: gen, includesSample: true)
-                self.didSampleSnapshot.send(Array(snapshot.items.values))
+                self.publish(snapshot, generation: gen)
+                self.didSample.send(Array(snapshot.items.values))
             }
         }
     }
@@ -572,7 +572,7 @@ public final class ProcessStore: ObservableObject {
         }
     }
 
-    private func publish(_ s: Snapshot, generation gen: Int, includesSample: Bool = false) {
+    private func publish(_ s: Snapshot, generation gen: Int) {
         // A newer request (e.g. another keystroke) supersedes this one; its result will follow.
         guard gen == generation else { return }
         items = s.items
@@ -586,7 +586,6 @@ public final class ProcessStore: ObservableObject {
             filterError = s.filterError
         }
         revision &+= 1
-        if includesSample { didSample.send() }
     }
 
     public func item(pid: Int32) -> ProcessItem? {
