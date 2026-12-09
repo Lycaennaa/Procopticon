@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import ProcopticonCore
 
@@ -34,8 +35,17 @@ final class NetworkUsageTests: XCTestCase {
     func testSampleRunsNettop() throws {
         let sample = try XCTUnwrap(NetworkUsage.sample())
         print("processes with network counters:", sample.count)
-        // Some virtualized or restricted macOS environments omit kernel_task from nettop output.
-        try XCTSkipIf(sample[0] == nil, "nettop did not report kernel_task in this environment")
+        // The kernel always reports itself on a Mac. In a virtual machine, such as GitHub's runners,
+        // nettop runs and leaves it out.
+        let virtual = Self.isVirtualMachine || ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] != nil
+        try XCTSkipIf(sample[0] == nil && virtual, "nettop lists no kernel_task in a virtual machine")
         XCTAssertNotNil(sample[0])
+    }
+
+    /// Whether macOS runs under a hypervisor.
+    private static var isVirtualMachine: Bool {
+        var present: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        return sysctlbyname("kern.hv_vmm_present", &present, &size, nil, 0) == 0 && present != 0
     }
 }
