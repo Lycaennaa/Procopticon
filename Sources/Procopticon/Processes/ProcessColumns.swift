@@ -20,6 +20,11 @@ enum ProcessColumns {
             if p.isNotResponding {
                 text.append(NSAttributedString(string: " (Not Responding)", attributes: [.foregroundColor: NSColor.systemRed]))
             }
+            // A row showing a total says how many more processes it adds up, as the Network tab
+            // gives a process's socket count after its name.
+            if let total = p.subtreeAggregate, total.processCount > 1 {
+                text.append(NSAttributedString(string: "  +\(total.processCount - 1)", attributes: [.foregroundColor: totalCountColor]))
+            }
             return text
         }
         name.badge = { AppSettings.shared.showSandboxBadge && $0.record.sandboxed == true ? sandboxBadge : nil }
@@ -386,6 +391,18 @@ enum ProcessColumns {
                     { $0.subtreeAggregate == nil ? export($0) : .null }
                 }
             }
+        }
+    }
+
+    /// Teal, a hue no other column uses. Each shade keeps a contrast of 4.5:1 or more against the
+    /// list's rows and most highlight colors.
+    private static let totalCountColor = NSColor(name: "processTotalCount") { appearance in
+        switch appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua,
+                                           .accessibilityHighContrastDarkAqua]) {
+        case .darkAqua?: NSColor(srgbRed: 0x5E / 255, green: 0xDC / 255, blue: 0xCB / 255, alpha: 1)
+        case .accessibilityHighContrastAqua?: NSColor(srgbRed: 0x00 / 255, green: 0x52 / 255, blue: 0x49 / 255, alpha: 1)
+        case .accessibilityHighContrastDarkAqua?: NSColor(srgbRed: 0x8F / 255, green: 0xF0 / 255, blue: 0xE2 / 255, alpha: 1)
+        default: NSColor(srgbRed: 0x00 / 255, green: 0x6B / 255, blue: 0x5F / 255, alpha: 1)
         }
     }
 

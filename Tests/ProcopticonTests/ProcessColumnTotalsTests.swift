@@ -52,7 +52,7 @@ final class ProcessColumnTotalsTests: XCTestCase {
         }
     }
 
-    func testPartialTotalsAreDimmed() {
+    func testTotalsAreMarked() {
         let parent = ProcessItem(state(1010, scale: 1))
         let unreadable = state(1011, scale: 2)
         unreadable.record.stats?.hasTaskInfo = false
@@ -62,6 +62,11 @@ final class ProcessColumnTotalsTests: XCTestCase {
         let completeChild = ProcessItem(state(1013, scale: 2))
         complete.children = [completeChild]
         ProcessAggregate.assignCollapsed(roots: [parent, complete], collapsed: [parent.key, complete.key])
+
+        let name = try! XCTUnwrap(ProcessColumns.all().first { $0.id == "name" })
+        XCTAssertEqual(name.attributedText?(complete).string, "p1012  +1")
+        XCTAssertEqual(name.attributedText?(completeChild).string, "p1013")
+        XCTAssertEqual(name.text(complete), "p1012")
 
         let cpu = try! XCTUnwrap(ProcessColumns.all().first { $0.id == "cpu" })
         XCTAssertEqual(cpu.dimmed?(parent), true)
