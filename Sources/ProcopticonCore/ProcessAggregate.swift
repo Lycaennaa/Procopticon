@@ -1,136 +1,82 @@
 import Foundation
 
-/// Additive metrics for a collapsed process and its descendants.
+/// What a collapsed row shows with *View ▸ Roll Up Child Stats When Collapsed*: the metrics of the
+/// process and of the descendants it would show expanded, summed.
 public struct ProcessAggregate: Sendable {
-    public let stats: TaskStats?
-    /// Whether every descendant supplied both task-info and rusage data for this snapshot.
-    public let hasCompleteTaskStats: Bool
-    public let hasCompleteTaskMetrics: Bool
-    public let cpu: Double
-    public let cpuUser: Double
-    public let cpuKernel: Double
-    public let diskReadRate: Double
-    public let diskWriteRate: Double
-    public let memoryDelta: Int64
-    public let faultsDelta: Int64
-    public let pageinsDelta: Int64
-    public let contextSwitchesDelta: Int64
-    public let syscallsDelta: Int64
-    public let wakeupsDelta: Int64
-    public let cyclesDelta: UInt64
-    public let instructionsDelta: UInt64
-    public let messagesDelta: Int64
-    public let power: Double
-    public let gpu: Double
-    public let gpuTimeNs: UInt64
-    public let network: NetworkCounters?
-    public let netInRate: Double
-    public let netOutRate: Double
-    public let cpuHistory: History
-    public let memoryHistory: History
-    public let ioHistory: History
-    public let gpuHistory: History
-    public let netHistory: History
-    public let powerHistory: History
-    public let averagePower: Double
-    public let machPorts: Int64?
-    public let fdCount: Int64?
+    public let metrics: ProcessMetrics
+    /// The processes summed: the collapsed one and its displayed descendants that are still running.
+    public let processCount: Int
+    /// How many of those couldn't be read in full (without the helper, other users' processes), so
+    /// that the total leaves out part of what they use.
+    public let unreadableCount: Int
+    public var isPartial: Bool { unreadableCount > 0 }
 
-    private init(items: [ProcessItem]) {
-        let root = items.first
-        let completeTaskStats = items.allSatisfy { item in
-            guard let stats = item.stats else { return false }
-            return stats.hasTaskInfo && stats.hasRusage
-        }
-        let completeTaskMetrics = completeTaskStats
-        hasCompleteTaskStats = completeTaskStats
-        hasCompleteTaskMetrics = completeTaskMetrics
-
-        var summedStats: TaskStats?
-        if completeTaskStats {
-            for item in items {
-                guard let itemStats = item.stats else { continue }
-                if summedStats == nil {
-                    summedStats = itemStats
-                } else {
-                    summedStats?.add(itemStats)
-                }
+    init(summing items: [ProcessItem]) {
+        processCount = items.count
+        unreadableCount = items.count(where: { item in
+            guard let stats = item.stats else { return true }
+            return !(stats.hasTaskInfo && stats.hasRusage)
+        })
+        let all = items.map(\.metrics)
+        var stats: TaskStats?
+        for value in all.compactMap(\.stats) {
+            if stats == nil {
+                stats = value
+            } else {
+                stats?.add(value)
             }
         }
-        if !items.allSatisfy({ $0.stats?.compressed != nil }) { summedStats?.compressed = nil }
-        if !items.allSatisfy({ $0.stats?.purgeable != nil }) { summedStats?.purgeable = nil }
-        summedStats?.priority = root?.stats?.priority ?? 0
-        stats = summedStats
-
-        func taskMetric<T>(_ value: T, missing: T) -> T {
-            completeTaskMetrics ? value : missing
+        var network: NetworkCounters?
+        for value in all.compactMap(\.network) {
+            var total = network ?? NetworkCounters()
+            total.bytesIn = Self.add(total.bytesIn, value.bytesIn)
+            total.bytesOut = Self.add(total.bytesOut, value.bytesOut)
+            total.packetsIn = Self.add(total.packetsIn, value.packetsIn)
+            total.packetsOut = Self.add(total.packetsOut, value.packetsOut)
+            network = total
         }
-
-        cpu = taskMetric(items.reduce(0) { $0 + $1.cpu }, missing: 0)
-        cpuUser = taskMetric(items.reduce(0) { $0 + $1.cpuUser }, missing: 0)
-        cpuKernel = taskMetric(items.reduce(0) { $0 + $1.cpuKernel }, missing: 0)
-        diskReadRate = taskMetric(items.reduce(0) { $0 + $1.diskReadRate }, missing: 0)
-        diskWriteRate = taskMetric(items.reduce(0) { $0 + $1.diskWriteRate }, missing: 0)
-        memoryDelta = taskMetric(items.reduce(0) { Self.add($0, $1.memoryDelta) }, missing: 0)
-        faultsDelta = taskMetric(items.reduce(0) { Self.add($0, $1.faultsDelta) }, missing: 0)
-        pageinsDelta = taskMetric(items.reduce(0) { Self.add($0, $1.pageinsDelta) }, missing: 0)
-        contextSwitchesDelta = taskMetric(items.reduce(0) { Self.add($0, $1.contextSwitchesDelta) }, missing: 0)
-        syscallsDelta = taskMetric(items.reduce(0) { Self.add($0, $1.syscallsDelta) }, missing: 0)
-        wakeupsDelta = taskMetric(items.reduce(0) { Self.add($0, $1.wakeupsDelta) }, missing: 0)
-        cyclesDelta = taskMetric(items.reduce(0) { Self.add($0, $1.cyclesDelta) }, missing: 0)
-        instructionsDelta = taskMetric(items.reduce(0) { Self.add($0, $1.instructionsDelta) }, missing: 0)
-        messagesDelta = taskMetric(items.reduce(0) { Self.add($0, $1.messagesDelta) }, missing: 0)
-        power = taskMetric(items.reduce(0) { $0 + $1.power }, missing: 0)
-        gpu = items.reduce(0) { $0 + $1.gpu }
-        gpuTimeNs = items.reduce(0) { Self.add($0, $1.gpuTimeNs) }
-        netInRate = items.reduce(0) { $0 + $1.netInRate }
-        netOutRate = items.reduce(0) { $0 + $1.netOutRate }
-        averagePower = taskMetric(items.reduce(0) { $0 + $1.averagePower }, missing: 0)
-        network = Self.sumNetwork(items.compactMap(\.network))
-        let emptyTaskHistory = History(capacity: items.first?.cpuHistory.capacity ?? 120)
-        let hasCompleteTaskHistory = completeTaskMetrics
-        cpuHistory = hasCompleteTaskHistory ? Self.sumHistory(items.map(\.cpuHistory)) : emptyTaskHistory
-        memoryHistory = hasCompleteTaskHistory ? Self.sumHistory(items.map(\.memoryHistory)) : emptyTaskHistory
-        ioHistory = hasCompleteTaskHistory ? Self.sumHistory(items.map(\.ioHistory)) : emptyTaskHistory
-        gpuHistory = Self.sumHistory(items.map(\.gpuHistory))
-        netHistory = Self.sumHistory(items.map(\.netHistory))
-        powerHistory = hasCompleteTaskHistory ? Self.sumHistory(items.map(\.powerHistory)) : emptyTaskHistory
-        machPorts = items.allSatisfy { $0.machPorts != nil }
-            ? Self.sumKnown(items.map { $0.machPorts.map(Int64.init) }) : nil
-        fdCount = items.allSatisfy { $0.record.fdCount != nil }
-            ? Self.sumKnown(items.map { $0.record.fdCount.map(Int64.init) }) : nil
+        func sum(_ value: (ProcessMetrics) -> Double) -> Double { all.reduce(0) { $0 + value($1) } }
+        func sum(_ value: (ProcessMetrics) -> Int64) -> Int64 { all.reduce(0) { Self.add($0, value($1)) } }
+        func sum(_ value: (ProcessMetrics) -> UInt64) -> UInt64 { all.reduce(0) { Self.add($0, value($1)) } }
+        func history(_ value: (ProcessMetrics) -> History) -> History { Self.sumHistory(all.map(value)) }
+        let ports = all.compactMap(\.machPorts)
+        let fds = all.compactMap(\.fdCount)
+        metrics = ProcessMetrics(
+            stats: stats, cpu: sum(\.cpu), cpuUser: sum(\.cpuUser), cpuKernel: sum(\.cpuKernel),
+            diskReadRate: sum(\.diskReadRate), diskWriteRate: sum(\.diskWriteRate), memoryDelta: sum(\.memoryDelta),
+            faultsDelta: sum(\.faultsDelta), pageinsDelta: sum(\.pageinsDelta),
+            contextSwitchesDelta: sum(\.contextSwitchesDelta), syscallsDelta: sum(\.syscallsDelta),
+            wakeupsDelta: sum(\.wakeupsDelta), cyclesDelta: sum(\.cyclesDelta), instructionsDelta: sum(\.instructionsDelta),
+            messagesDelta: sum(\.messagesDelta), power: sum(\.power), gpu: sum(\.gpu), gpuTimeNs: sum(\.gpuTimeNs),
+            network: network, netInRate: sum(\.netInRate), netOutRate: sum(\.netOutRate),
+            cpuHistory: history(\.cpuHistory), memoryHistory: history(\.memoryHistory), ioHistory: history(\.ioHistory),
+            gpuHistory: history(\.gpuHistory), netHistory: history(\.netHistory), powerHistory: history(\.powerHistory),
+            machPorts: ports.isEmpty ? nil : ports.reduce(0) { Int(clamping: Int64($0) + Int64($1)) },
+            fdCount: fds.isEmpty ? nil : fds.reduce(0) { Int32(clamping: Int64($0) + Int64($1)) })
     }
 
-    /// Assigns totals only to collapsed rows, walking each visible collapsed subtree iteratively.
-    static func assignCollapsed(to items: [ProcessKey: ProcessItem],
-                                children: [ProcessKey: [ProcessItem]],
-                                keys: Set<ProcessKey>) {
-        let collapsed = Set(keys.filter { items[$0] != nil && !(children[$0]?.isEmpty ?? true) })
-        for key in collapsed {
-            guard let root = items[key] else { continue }
-            var ancestor = root.parent
-            var seenAncestors = Set<ProcessKey>()
-            var hiddenByCollapsedAncestor = false
-            while let parent = ancestor, seenAncestors.insert(parent.key).inserted {
-                if collapsed.contains(parent.key) {
-                    hiddenByCollapsedAncestor = true
-                    break
-                }
-                ancestor = parent.parent
+    /// Gives each collapsed row with displayed children the total of its subtree, as the list
+    /// shows it: filtered, and without processes that have exited. Call once `children` is set.
+    /// A collapsed row inside another is hidden, so it gets none.
+    static func assignCollapsed(roots: [ProcessItem], collapsed: Set<ProcessKey>) {
+        guard !collapsed.isEmpty else { return }
+        var pending = roots
+        while let item = pending.popLast() {
+            guard collapsed.contains(item.key), !item.children.isEmpty else {
+                pending.append(contentsOf: item.children)
+                continue
             }
-            guard !hiddenByCollapsedAncestor else { continue }
-
-            var pending = [root]
-            var subtree: [ProcessItem] = []
-            var visited = Set<ProcessKey>()
-            while let item = pending.popLast() {
-                guard visited.insert(item.key).inserted else { continue }
-                subtree.append(item)
-                pending.append(contentsOf: children[item.key] ?? [])
+            var subtree = [item]
+            var descendants = item.children
+            while let descendant = descendants.popLast() {
+                if !descendant.isRemoved { subtree.append(descendant) }
+                descendants.append(contentsOf: descendant.children)
             }
-            root.subtreeAggregate = ProcessAggregate(items: subtree)
+            item.subtreeAggregate = ProcessAggregate(summing: subtree)
         }
     }
+
+    // Sums saturate: counters of many processes, or values read from them, can overflow.
 
     private static func add(_ lhs: Int64, _ rhs: Int64) -> Int64 {
         let (sum, overflow) = lhs.addingReportingOverflow(rhs)
@@ -142,28 +88,12 @@ public struct ProcessAggregate: Sendable {
         return overflow ? .max : sum
     }
 
-    private static func sumKnown(_ values: [Int64?]) -> Int64? {
-        guard values.contains(where: { $0 != nil }) else { return nil }
-        return values.compactMap { $0 }.reduce(0, add)
-    }
-
-    private static func sumNetwork(_ values: [NetworkCounters]) -> NetworkCounters? {
-        guard !values.isEmpty else { return nil }
-        var total = NetworkCounters()
-        for value in values {
-            total.bytesIn = add(total.bytesIn, value.bytesIn)
-            total.bytesOut = add(total.bytesOut, value.bytesOut)
-            total.packetsIn = add(total.packetsIn, value.packetsIn)
-            total.packetsOut = add(total.packetsOut, value.packetsOut)
-        }
-        return total
-    }
-
+    /// Sums histories sample by sample, newest with newest; a process seen for less time adds
+    /// nothing to the samples from before it was seen.
     private static func sumHistory(_ histories: [History]) -> History {
         let samples = histories.map(\.ordered)
         let count = samples.map(\.count).max() ?? 0
-        var result = History(capacity: histories.first?.capacity ?? 120)
-        guard count > 0 else { return result }
+        var result = History(capacity: histories.map(\.capacity).max() ?? 120)
         for offset in 0..<count {
             var value = 0.0
             for history in samples {

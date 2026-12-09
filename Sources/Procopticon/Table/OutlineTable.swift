@@ -26,6 +26,8 @@ struct TableColumnSpec<Item> {
     /// A small symbol drawn after the text of a left-aligned column, marking a state of the item.
     var badge: ((Item) -> CellBadge?)?
     var tooltip: ((Item) -> String?)?
+    /// Whether the item's text is drawn in the secondary color, as for a value known to be incomplete.
+    var dimmed: ((Item) -> Bool)?
     /// Shown in a styled panel (see `RichToolTipController`) in place of a standard tooltip.
     var richTooltip: ((Item) -> AnyView)?
     var graph: ((Item) -> GraphCellData?)?
@@ -1010,6 +1012,7 @@ final class OutlineTableCoordinator<Item>: NSObject, NSOutlineViewDataSource, NS
             cell.image = imageFn(node.value)
         }
         cell.badge = spec.badge?(node.value)
+        cell.isDimmed = spec.dimmed?(node.value) ?? false
         if let tip = spec.tooltip {
             let value = node.value
             cell.tooltipProvider = { tip(value) }
@@ -1472,6 +1475,13 @@ final class TextCellView: NSTableCellView, NSViewToolTipOwner {
     /// Off where the table shows a rich tooltip instead.
     var showsToolTip = true
 
+    /// Draws the text in the secondary color (see `TableColumnSpec.dimmed`).
+    var isDimmed = false {
+        didSet {
+            if isDimmed != oldValue { invalidate() }
+        }
+    }
+
     var alignment: NSTextAlignment = .left {
         didSet {
             if alignment != oldValue { invalidate() }
@@ -1572,7 +1582,8 @@ final class TextCellView: NSTableCellView, NSViewToolTipOwner {
     private var showsBadge: Bool { badge != nil && alignment == .left }
 
     private var textColor: NSColor {
-        backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .labelColor
+        if backgroundStyle == .emphasized { return .alternateSelectedControlTextColor }
+        return isDimmed ? .secondaryLabelColor : .labelColor
     }
 
     /// The text typeset once, truncated to the cell and positioned for its alignment; drawing it

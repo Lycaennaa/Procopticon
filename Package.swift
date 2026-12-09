@@ -58,5 +58,12 @@ let package = Package(
             path: "Tests/ProcopticonCoreTests",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        // Tests of the app's own code that needs no window, such as what the process list's columns show.
+        .testTarget(
+            name: "ProcopticonTests",
+            dependencies: ["Procopticon", "ProcopticonCore"],
+            path: "Tests/ProcopticonTests",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
     ]
 )

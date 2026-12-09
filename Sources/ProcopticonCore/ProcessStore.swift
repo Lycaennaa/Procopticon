@@ -15,45 +15,15 @@ public final class ProcessItem: Identifiable {
     public internal(set) weak var parent: ProcessItem?
     /// Children currently displayed (filtered, sorted).
     public internal(set) var children: [ProcessItem] = []
-    /// Aggregated metrics, populated only for collapsed rows when that view option is enabled.
+    /// The total of the process and its displayed descendants, for a collapsed row with *View ▸ Roll
+    /// Up Child Stats When Collapsed* on; set before publication.
     public internal(set) var subtreeAggregate: ProcessAggregate?
     /// The first custom highlight rule the process matches (see `ProcessStore.highlightFilters`);
     /// set for displayed processes before publication.
     public internal(set) var customHighlight: UUID?
 
-    public let cpu: Double
-    public let cpuUser: Double
-    public let cpuKernel: Double
-    public let diskReadRate: Double
-    public let diskWriteRate: Double
-    public let memoryDelta: Int64
-    public let faultsDelta: Int64
-    public let pageinsDelta: Int64
-    public let contextSwitchesDelta: Int64
-    public let syscallsDelta: Int64
-    public let wakeupsDelta: Int64
-    public let cyclesDelta: UInt64
-    public let instructionsDelta: UInt64
-    public let messagesDelta: Int64
-    public let power: Double
-    /// GPU usage (percent of the GPU's time) over the last interval.
-    public let gpu: Double
-    /// GPU time used by the process's GPU connections while Procopticon watched, plus what they had
-    /// used when first seen.
-    public let gpuTimeNs: UInt64
-    /// Network traffic of the process's sockets (nil if it has had none while watched); see
-    /// `ProcessState.updateNetwork`.
-    public let network: NetworkCounters?
-    public let netInRate: Double
-    public let netOutRate: Double
-    public let cpuHistory: History
-    public let memoryHistory: History
-    public let ioHistory: History
-    public let gpuHistory: History
-    /// Receive + send rate.
-    public let netHistory: History
-    /// Estimated power draw, in watts.
-    public let powerHistory: History
+    /// The values that add up across processes; see `shown` for what the process list shows.
+    public let metrics: ProcessMetrics
     public let firstSeen: Date
     public let removedAt: Date?
     public let isInitial: Bool
@@ -68,8 +38,6 @@ public final class ProcessItem: Identifiable {
     public let sleepPrevention: SleepPrevention?
     /// The microphone, camera or screen recording it's using; see `SensorMonitor`.
     public let sensors: SensorUse
-    /// Mach port names it holds, when counted (see `ProcessStore.wantsPortCounts`).
-    public let machPorts: Int?
     /// Cached so hot paths (sorting, cell drawing) don't repeat lookups.
     public let userName: String
     public let bundleInfo: ExecutableBundleInfo?
@@ -77,32 +45,7 @@ public final class ProcessItem: Identifiable {
     init(_ s: ProcessState) {
         key = s.record.key
         record = s.record
-        cpu = s.cpu
-        cpuUser = s.cpuUser
-        cpuKernel = s.cpuKernel
-        diskReadRate = s.diskReadRate
-        diskWriteRate = s.diskWriteRate
-        memoryDelta = s.memoryDelta
-        faultsDelta = s.faultsDelta
-        pageinsDelta = s.pageinsDelta
-        contextSwitchesDelta = s.contextSwitchesDelta
-        syscallsDelta = s.syscallsDelta
-        wakeupsDelta = s.wakeupsDelta
-        cyclesDelta = s.cyclesDelta
-        instructionsDelta = s.instructionsDelta
-        messagesDelta = s.messagesDelta
-        power = s.power
-        gpu = s.gpu
-        gpuTimeNs = s.gpuTimeNs
-        network = s.network
-        netInRate = s.netInRate
-        netOutRate = s.netOutRate
-        cpuHistory = s.cpuHistory
-        memoryHistory = s.memoryHistory
-        ioHistory = s.ioHistory
-        gpuHistory = s.gpuHistory
-        netHistory = s.netHistory
-        powerHistory = s.powerHistory
+        metrics = ProcessMetrics(s)
         firstSeen = s.firstSeen
         removedAt = s.removedAt
         isInitial = s.isInitial
@@ -111,7 +54,6 @@ public final class ProcessItem: Identifiable {
         assertions = s.assertions
         sleepPrevention = s.assertions.sleepPrevention
         sensors = s.sensors
-        machPorts = s.machPorts
         userName = s.userName
         bundleInfo = s.bundleInfo
     }
@@ -141,7 +83,40 @@ public final class ProcessItem: Identifiable {
         return SigningCache.shared.info(for: path)
     }
 
-    public var ioTotalRate: Double { diskReadRate + diskWriteRate }
+    /// What the process list shows: the subtree's total on a collapsed row that has one, otherwise
+    /// the process's own values.
+    public var shown: ProcessMetrics { subtreeAggregate?.metrics ?? metrics }
+
+    // The process's own values, which everything but the list's cells uses (alerts, search,
+    // Properties).
+    public var cpu: Double { metrics.cpu }
+    public var cpuUser: Double { metrics.cpuUser }
+    public var cpuKernel: Double { metrics.cpuKernel }
+    public var diskReadRate: Double { metrics.diskReadRate }
+    public var diskWriteRate: Double { metrics.diskWriteRate }
+    public var memoryDelta: Int64 { metrics.memoryDelta }
+    public var faultsDelta: Int64 { metrics.faultsDelta }
+    public var pageinsDelta: Int64 { metrics.pageinsDelta }
+    public var contextSwitchesDelta: Int64 { metrics.contextSwitchesDelta }
+    public var syscallsDelta: Int64 { metrics.syscallsDelta }
+    public var wakeupsDelta: Int64 { metrics.wakeupsDelta }
+    public var cyclesDelta: UInt64 { metrics.cyclesDelta }
+    public var instructionsDelta: UInt64 { metrics.instructionsDelta }
+    public var messagesDelta: Int64 { metrics.messagesDelta }
+    public var power: Double { metrics.power }
+    public var gpu: Double { metrics.gpu }
+    public var gpuTimeNs: UInt64 { metrics.gpuTimeNs }
+    public var network: NetworkCounters? { metrics.network }
+    public var netInRate: Double { metrics.netInRate }
+    public var netOutRate: Double { metrics.netOutRate }
+    public var cpuHistory: History { metrics.cpuHistory }
+    public var memoryHistory: History { metrics.memoryHistory }
+    public var ioHistory: History { metrics.ioHistory }
+    public var gpuHistory: History { metrics.gpuHistory }
+    public var netHistory: History { metrics.netHistory }
+    public var powerHistory: History { metrics.powerHistory }
+    public var machPorts: Int? { metrics.machPorts }
+    public var ioTotalRate: Double { metrics.ioTotalRate }
 
     /// Watts averaged over the process's life so far: the energy it has used, over how long it has
     /// run. Zero when its statistics couldn't be read.
@@ -150,7 +125,7 @@ public final class ProcessItem: Identifiable {
         let seconds = (removedAt ?? Date()).timeIntervalSince1970 - record.startTime
         return seconds > 0 ? Double(stats.energyNj) / 1e9 / seconds : 0
     }
-    public var netTotalRate: Double { netInRate + netOutRate }
+    public var netTotalRate: Double { metrics.netTotalRate }
 
     /// Text used by the search filter.
     public func matches(_ m: SearchMatcher) -> Bool {
@@ -810,10 +785,6 @@ public final class ProcessStore: ObservableObject {
             }
         }
 
-        if options.aggregateCollapsedStats {
-            ProcessAggregate.assignCollapsed(to: items, children: childMap, keys: options.collapsedProcessKeys)
-        }
-
         // Visibility: option filters + search (ancestors of matches stay visible in tree mode).
         var visible = Set<ProcessKey>()
         var matched = 0
@@ -853,6 +824,9 @@ public final class ProcessStore: ObservableObject {
         }
         let roots = arrange(rootList)
         roots.forEach(walk)
+        if options.aggregateCollapsedStats {
+            ProcessAggregate.assignCollapsed(roots: roots, collapsed: options.collapsedProcessKeys)
+        }
         highlight(ordered, options.highlightFilters)
         return Snapshot(items: items, byPid: byPid, roots: roots, visible: ordered, matchCount: matched,
                         processCount: processCount, totalThreads: threads,

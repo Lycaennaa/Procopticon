@@ -197,6 +197,7 @@ struct ViewMenuFilterItems: View {
         Toggle("Show Processes as Tree", isOn: $settings.treeView)
             .keyboardShortcut("t", modifiers: [.command, .option])
         Toggle("Roll Up Child Stats When Collapsed", isOn: $settings.aggregateCollapsedStats)
+            .disabled(!settings.treeView)
         Toggle("Show Only Applications", isOn: $settings.onlyApplications)
             .keyboardShortcut("a", modifiers: [.command, .option])
         Toggle("Show Only My Processes", isOn: $settings.hideOtherUsers)

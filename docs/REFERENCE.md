@@ -26,7 +26,7 @@
 
 The main window shows a live process tree. Applications are listed by their actual app names (for example, Parallels Desktop instead of `prl_client_app`). XPC services and other helpers launched on an application's behalf are grouped under that application, similar to Activity Monitor.
 
-Use *View ▸ Roll Up Child Stats When Collapsed* to show combined metrics from a process and its descendants on collapsed parent rows. The option is off by default; expanded rows show each process separately.
+With *View ▸ Roll Up Child Stats When Collapsed* (off by default), a collapsed row shows totals for its process and the processes under it that expanding would show: processes the filters hide are left out, as are processes that have exited. Hover over a total to see how many processes it adds up. A total is dimmed when some of those processes couldn't be read in full, such as other users' processes without *File ▸ Show Details for All Processes*; part of what they use is then missing from it. Peak memory, Resident size, Virtual size and Average power don't add up across processes, so a collapsed row leaves them empty. Expanded rows, and the flat list, show each process on its own.
 
 ### Columns
 
