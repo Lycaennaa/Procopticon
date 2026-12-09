@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a collapsed row shows with *View ▸ Roll Up Child Stats When Collapsed*: the metrics of the
+/// What a collapsed row shows with *View ▸ Show Totals for Collapsed Rows*: the metrics of the
 /// process and of the descendants it would show expanded, summed.
 public struct ProcessAggregate: Sendable {
     public let metrics: ProcessMetrics

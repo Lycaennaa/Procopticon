@@ -15,8 +15,8 @@ public final class ProcessItem: Identifiable {
     public internal(set) weak var parent: ProcessItem?
     /// Children currently displayed (filtered, sorted).
     public internal(set) var children: [ProcessItem] = []
-    /// The total of the process and its displayed descendants, for a collapsed row with *View ▸ Roll
-    /// Up Child Stats When Collapsed* on; set before publication.
+    /// The total of the process and its displayed descendants, for a collapsed row with *View ▸ Show
+    /// Totals for Collapsed Rows* on; set before publication.
     public internal(set) var subtreeAggregate: ProcessAggregate?
     /// The first custom highlight rule the process matches (see `ProcessStore.highlightFilters`);
     /// set for displayed processes before publication.

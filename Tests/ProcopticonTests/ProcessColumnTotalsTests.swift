@@ -3,8 +3,8 @@ import XCTest
 @testable import Procopticon
 @testable import ProcopticonCore
 
-/// What each process-list column shows on a collapsed row with a total (*View ▸ Roll Up Child
-/// Stats When Collapsed*). A column added later has to be classified here, so that one reading a
+/// What each process-list column shows on a collapsed row with a total (*View ▸ Show Totals for
+/// Collapsed Rows*). A column added later has to be classified here, so that one reading a
 /// process's own value where the total belongs doesn't go unnoticed.
 final class ProcessColumnTotalsTests: XCTestCase {
     /// Columns about the process itself rather than what it uses: a row shows its own, with a total

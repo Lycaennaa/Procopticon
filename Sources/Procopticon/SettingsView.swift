@@ -217,6 +217,9 @@ struct GeneralSettings: View {
                     Text("Percent of one core (100% per core)").tag(false)
                 }
                 Toggle("Show processes as a tree", isOn: $settings.treeView)
+                Toggle("Show totals for collapsed rows", isOn: $settings.aggregateCollapsedStats)
+                    .disabled(!settings.treeView)
+                    .help("A collapsed process shows its own usage plus that of the processes under it")
                 Toggle("Confirm before terminating or changing processes", isOn: $settings.confirmActions)
                 if !settings.suppressedConfirmations.isEmpty {
                     LabeledContent("\(settings.suppressedConfirmations.count) confirmation\(settings.suppressedConfirmations.count == 1 ? "" : "s") turned off with “Don't ask again”") {
