@@ -36,8 +36,6 @@ public final class ProcessItem: Identifiable {
     public let instructionsDelta: UInt64
     public let messagesDelta: Int64
     public let power: Double
-    public let hasCompleteTaskMetrics: Bool
-    public let hasTaskHistoryGap: Bool
     /// GPU usage (percent of the GPU's time) over the last interval.
     public let gpu: Double
     /// GPU time used by the process's GPU connections while Procopticon watched, plus what they had
@@ -94,8 +92,6 @@ public final class ProcessItem: Identifiable {
         instructionsDelta = s.instructionsDelta
         messagesDelta = s.messagesDelta
         power = s.power
-        hasCompleteTaskMetrics = s.hasCompleteTaskMetrics
-        hasTaskHistoryGap = s.taskHistoryHasGap
         gpu = s.gpu
         gpuTimeNs = s.gpuTimeNs
         network = s.network
@@ -170,12 +166,9 @@ public final class ProcessItem: Identifiable {
     }
 }
 
-
 /// Mutable sampling state for one process. Owned exclusively by the store's background queue.
 final class ProcessState {
     var record: ProcessRecord
-    var hasCompleteTaskMetrics = false
-    var taskHistoryHasGap = false
     var cpu: Double = 0
     var cpuUser: Double = 0
     var cpuKernel: Double = 0
@@ -220,7 +213,6 @@ final class ProcessState {
 
     init(record: ProcessRecord, time: Double, initial: Bool, gpuTime: UInt64 = 0, network: NetworkCounters? = nil) {
         self.record = record
-        hasCompleteTaskMetrics = record.stats.map { $0.hasTaskInfo && $0.hasRusage } ?? false
         isInitial = initial
         lastSampleTime = time
         gpuTimeNs = gpuTime
@@ -243,28 +235,33 @@ final class ProcessState {
         gpuTimeNs &+= gpuDelta
         lastGPUTime = gpuTime
         gpu = Double(gpuDelta) / (dt * 1e9) * 100
-        let oldStatsAreComplete = record.stats.map { $0.hasTaskInfo && $0.hasRusage } ?? false
-        let newStatsAreComplete = new.stats.map { $0.hasTaskInfo && $0.hasRusage } ?? false
-        hasCompleteTaskMetrics = oldStatsAreComplete && newStatsAreComplete
-        if hasCompleteTaskMetrics, let old = record.stats, let s = new.stats {
-            let du = Double(s.userTimeNs &- min(s.userTimeNs, old.userTimeNs))
-            let ds = Double(s.systemTimeNs &- min(s.systemTimeNs, old.systemTimeNs))
+        if let old = record.stats, let s = new.stats {
+            // Each value is a change between two samples, so it's measured only when both read its
+            // source: task info for the Mach counters, rusage for memory, disk, instructions, energy
+            // and wake-ups, and either for CPU times (see si_task_stats_for_pid). Otherwise it's 0,
+            // rather than a lifetime's worth arriving at once when a process becomes readable (as
+            // when the helper starts).
+            let times = (old.hasTaskInfo || old.hasRusage) && (s.hasTaskInfo || s.hasRusage)
+            let task = old.hasTaskInfo && s.hasTaskInfo
+            let usage = old.hasRusage && s.hasRusage
             let divisor = dt * 1e9 * (scaleToSystem ? Double(max(1, cpuCount)) : 1) / 100
-            cpuUser = du / divisor
-            cpuKernel = ds / divisor
+            cpuUser = times ? Double(s.userTimeNs &- min(s.userTimeNs, old.userTimeNs)) / divisor : 0
+            cpuKernel = times ? Double(s.systemTimeNs &- min(s.systemTimeNs, old.systemTimeNs)) / divisor : 0
             cpu = cpuUser + cpuKernel
-            diskReadRate = Double(s.diskBytesRead &- min(s.diskBytesRead, old.diskBytesRead)) / dt
-            diskWriteRate = Double(s.diskBytesWritten &- min(s.diskBytesWritten, old.diskBytesWritten)) / dt
-            memoryDelta = Int64(bitPattern: s.physFootprint) - Int64(bitPattern: old.physFootprint)
-            faultsDelta = Int64(s.faults) - Int64(old.faults)
-            pageinsDelta = Int64(s.pageins) - Int64(old.pageins)
-            contextSwitchesDelta = Int64(s.contextSwitches) - Int64(old.contextSwitches)
-            syscallsDelta = s.syscalls - old.syscalls
-            wakeupsDelta = Int64(bitPattern: s.wakeups &- old.wakeups)
-            cyclesDelta = s.cycles &- min(s.cycles, old.cycles)
-            instructionsDelta = s.instructions &- min(s.instructions, old.instructions)
-            messagesDelta = (Int64(s.messagesSent) + Int64(s.messagesReceived)) - (Int64(old.messagesSent) + Int64(old.messagesReceived))
-            power = Double(s.energyNj &- min(s.energyNj, old.energyNj)) / 1e9 / dt
+            diskReadRate = usage ? Double(s.diskBytesRead &- min(s.diskBytesRead, old.diskBytesRead)) / dt : 0
+            diskWriteRate = usage ? Double(s.diskBytesWritten &- min(s.diskBytesWritten, old.diskBytesWritten)) / dt : 0
+            memoryDelta = usage ? Int64(bitPattern: s.physFootprint) - Int64(bitPattern: old.physFootprint) : 0
+            faultsDelta = task ? Int64(s.faults) - Int64(old.faults) : 0
+            pageinsDelta = task ? Int64(s.pageins) - Int64(old.pageins) : 0
+            contextSwitchesDelta = task ? Int64(s.contextSwitches) - Int64(old.contextSwitches) : 0
+            syscallsDelta = task ? s.syscalls - old.syscalls : 0
+            wakeupsDelta = usage ? Int64(bitPattern: s.wakeups &- old.wakeups) : 0
+            cyclesDelta = usage ? s.cycles &- min(s.cycles, old.cycles) : 0
+            instructionsDelta = usage ? s.instructions &- min(s.instructions, old.instructions) : 0
+            messagesDelta = task
+                ? (Int64(s.messagesSent) + Int64(s.messagesReceived)) - (Int64(old.messagesSent) + Int64(old.messagesReceived))
+                : 0
+            power = usage ? Double(s.energyNj &- min(s.energyNj, old.energyNj)) / 1e9 / dt : 0
         } else {
             cpu = 0
             cpuUser = 0
@@ -290,23 +287,12 @@ final class ProcessState {
         }
         record = new
         lastSampleTime = time
-        if hasCompleteTaskMetrics {
-            cpuHistory.append(cpu)
-            memoryHistory.append(Double(new.stats?.physFootprint ?? 0))
-            ioHistory.append(diskReadRate + diskWriteRate)
-            powerHistory.append(power)
-            if taskHistoryHasGap && cpuHistory.count >= cpuHistory.capacity {
-                taskHistoryHasGap = false
-            }
-        } else {
-            taskHistoryHasGap = true
-            cpuHistory = History(capacity: cpuHistory.capacity)
-            memoryHistory = History(capacity: memoryHistory.capacity)
-            ioHistory = History(capacity: ioHistory.capacity)
-            powerHistory = History(capacity: powerHistory.capacity)
-        }
+        cpuHistory.append(cpu)
+        memoryHistory.append(Double(new.stats?.physFootprint ?? 0))
+        ioHistory.append(diskReadRate + diskWriteRate)
         gpuHistory.append(gpu)
         netHistory.append(netInRate + netOutRate)
+        powerHistory.append(power)
     }
 
     /// Takes nettop's latest counters for the process (nil: no open sockets). Totals only grow:

@@ -42,7 +42,7 @@ public struct ProcessAggregate: Sendable {
             guard let stats = item.stats else { return false }
             return stats.hasTaskInfo && stats.hasRusage
         }
-        let completeTaskMetrics = items.allSatisfy(\.hasCompleteTaskMetrics)
+        let completeTaskMetrics = completeTaskStats
         hasCompleteTaskStats = completeTaskStats
         hasCompleteTaskMetrics = completeTaskMetrics
 
@@ -88,7 +88,7 @@ public struct ProcessAggregate: Sendable {
         averagePower = taskMetric(items.reduce(0) { $0 + $1.averagePower }, missing: 0)
         network = Self.sumNetwork(items.compactMap(\.network))
         let emptyTaskHistory = History(capacity: items.first?.cpuHistory.capacity ?? 120)
-        let hasCompleteTaskHistory = completeTaskMetrics && items.allSatisfy { !$0.hasTaskHistoryGap }
+        let hasCompleteTaskHistory = completeTaskMetrics
         cpuHistory = hasCompleteTaskHistory ? Self.sumHistory(items.map(\.cpuHistory)) : emptyTaskHistory
         memoryHistory = hasCompleteTaskHistory ? Self.sumHistory(items.map(\.memoryHistory)) : emptyTaskHistory
         ioHistory = hasCompleteTaskHistory ? Self.sumHistory(items.map(\.ioHistory)) : emptyTaskHistory

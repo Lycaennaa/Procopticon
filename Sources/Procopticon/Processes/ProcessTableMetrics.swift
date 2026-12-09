@@ -3,12 +3,8 @@ import ProcopticonCore
 extension ProcessItem {
     var tableRollup: ProcessAggregate? { subtreeAggregate }
 
-    var tableTaskMetricsComplete: Bool { tableRollup?.hasCompleteTaskMetrics ?? hasCompleteTaskMetrics }
-    var tableTaskStatsComplete: Bool {
-        if let tableRollup { return tableRollup.hasCompleteTaskStats }
-        guard let stats else { return false }
-        return stats.hasTaskInfo && stats.hasRusage
-    }
+    var tableTaskMetricsComplete: Bool { tableRollup?.hasCompleteTaskMetrics ?? true }
+    var tableTaskStatsComplete: Bool { tableRollup?.hasCompleteTaskStats ?? (stats != nil) }
 
     func tableTaskText(_ text: String) -> String {
         tableTaskMetricsComplete ? text : ""

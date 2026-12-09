@@ -41,7 +41,7 @@ final class TreeParentTests: XCTestCase {
                              taskInfoAvailable: Bool = true, rusageAvailable: Bool = true,
                              includeFDCount: Bool = true, includeMachPorts: Bool = true,
                              includeCompressed: Bool = true, includePurgeable: Bool = true,
-                             historyValues: [Double]? = nil, taskHistoryHasGap: Bool = false,
+                             historyValues: [Double]? = nil,
                              userTimeNs: UInt64? = nil, systemTimeNs: UInt64? = nil,
                              idleWakeups: UInt64? = nil, interruptWakeups: UInt64? = nil) -> ProcessItem {
         var record = ProcessRecord(pid: pid, ppid: 1, pgid: pid, uid: 501, ruid: 501, rgid: 20, svuid: 501,
@@ -74,7 +74,6 @@ final class TreeParentTests: XCTestCase {
         state.netOutRate = cpu * 4
         state.power = cpu / 4
         state.machPorts = includeMachPorts ? Int(pid % 10) : nil
-        state.taskHistoryHasGap = taskHistoryHasGap
         let values = historyValues ?? [cpu]
         var history = History(capacity: 3)
         for value in values { history.append(value) }
@@ -181,24 +180,6 @@ final class TreeParentTests: XCTestCase {
         XCTAssertNil(parent.subtreeAggregate?.stats?.purgeable)
     }
 
-    func testIncompleteTaskHistorySuppressesSubtreeGraphs() {
-        let parent = metricsItem(232, start: 52, cpu: 1, footprint: 100,
-                                 historyValues: [1, 2, 3])
-        let child = metricsItem(233, start: 53, cpu: 2, footprint: 200,
-                                historyValues: [4], taskHistoryHasGap: true)
-        child.parent = parent
-        let items = Dictionary(uniqueKeysWithValues: [parent, child].map { ($0.key, $0) })
-
-        ProcessAggregate.assignCollapsed(to: items, children: [parent.key: [child]], keys: [parent.key])
-
-        let aggregate = parent.subtreeAggregate
-        XCTAssertTrue(aggregate?.hasCompleteTaskMetrics ?? false)
-        XCTAssertEqual(aggregate?.cpuHistory.ordered, [])
-        XCTAssertEqual(aggregate?.memoryHistory.ordered, [])
-        XCTAssertEqual(aggregate?.ioHistory.ordered, [])
-        XCTAssertEqual(aggregate?.powerHistory.ordered, [])
-    }
-
     func testAggregateDerivedTaskTotalsSaturateOnOverflow() {
         let component: UInt64 = 5_000_000_000_000_000_000
         let parent = metricsItem(234, start: 54, cpu: 1, footprint: 100,
@@ -221,30 +202,50 @@ final class TreeParentTests: XCTestCase {
         XCTAssertEqual(stats?.wakeups, UInt64.max)
     }
 
-    func testTaskMetricDeltasWaitForTwoCompleteSamplesAfterMissingStats() {
+    /// A process that becomes readable (as when the helper starts) has no lifetime's worth of CPU
+    /// time land in one interval: deltas wait for two samples that both read their source.
+    func testDeltasWaitForTwoReadableSamples() {
         let complete = metricsItem(240, start: 60, cpu: 1, footprint: 100).record
         let state = ProcessState(record: complete, time: 1, initial: true)
 
-        var partial = complete
-        partial.stats?.hasTaskInfo = false
-        partial.stats?.hasRusage = false
-        state.update(record: partial, time: 2, cpuCount: 1, scaleToSystem: false)
-        XCTAssertFalse(state.hasCompleteTaskMetrics)
+        var unreadable = complete
+        unreadable.stats?.hasTaskInfo = false
+        unreadable.stats?.hasRusage = false
+        state.update(record: unreadable, time: 2, cpuCount: 1, scaleToSystem: false)
         XCTAssertEqual(state.cpu, 0)
-        XCTAssertEqual(state.cpuHistory.ordered, [])
 
         state.update(record: complete, time: 3, cpuCount: 1, scaleToSystem: false)
-        XCTAssertFalse(state.hasCompleteTaskMetrics)
         XCTAssertEqual(state.cpu, 0)
-        XCTAssertEqual(state.cpuHistory.ordered, [])
+        XCTAssertEqual(state.diskReadRate, 0)
 
         var next = complete
         next.stats?.userTimeNs += 100_000_000
         next.stats?.systemTimeNs += 100_000_000
+        next.stats?.faults += 7
+        next.stats?.diskBytesRead += 500
         state.update(record: next, time: 4, cpuCount: 1, scaleToSystem: false)
-        XCTAssertTrue(state.hasCompleteTaskMetrics)
         XCTAssertEqual(state.cpu, 20, accuracy: 0.01)
-        XCTAssertEqual(state.cpuHistory.ordered, [20])
+        XCTAssertEqual(state.faultsDelta, 7)
+        XCTAssertEqual(state.diskReadRate, 500, accuracy: 0.01)
+        XCTAssertEqual(state.cpuHistory.ordered.count, 3)
+        XCTAssertEqual(state.cpuHistory.last, 20, accuracy: 0.01)
+    }
+
+    /// Without task info (an exited process, say), rusage still gives CPU time, memory and disk;
+    /// only the Mach counters that come from task info stay at 0.
+    func testRusageAloneStillMeasuresCPUAndDisk() {
+        var first = metricsItem(241, start: 61, cpu: 1, footprint: 100).record
+        first.stats?.hasTaskInfo = false
+        let state = ProcessState(record: first, time: 1, initial: true)
+
+        var next = first
+        next.stats?.userTimeNs += 50_000_000
+        next.stats?.diskBytesWritten += 1_000
+        next.stats?.faults += 7
+        state.update(record: next, time: 2, cpuCount: 1, scaleToSystem: false)
+        XCTAssertEqual(state.cpu, 5, accuracy: 0.01)
+        XCTAssertEqual(state.diskWriteRate, 1_000, accuracy: 0.01)
+        XCTAssertEqual(state.faultsDelta, 0)
     }
 
     func testCollapsedAggregateWalksDeepTreeIteratively() {
