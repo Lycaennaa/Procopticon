@@ -127,6 +127,7 @@ struct OutlineTable<Item>: NSViewRepresentable {
     var onDoubleClick: ((Item) -> Void)?
     var onSelectionChange: (([Item]) -> Void)?
     var onDeleteKey: (([Item]) -> Void)?
+    /// Given the keys of the collapsed rows when they change (see `reportCollapsed`).
     var onCollapsedKeysChange: ((Set<AnyHashable>) -> Void)?
     var defaultSort: (column: String, ascending: Bool)?
     var expandByDefault = true
@@ -889,12 +890,8 @@ final class OutlineTableCoordinator<Item>: NSObject, NSOutlineViewDataSource, NS
     /// their state, so this waits until the sets have clearly outgrown the list.
     private func pruneExpansionState() {
         guard collapsed.count + expandedExplicitly.count > 2 * nodes.count + 1024 else { return }
-        let oldCollapsed = collapsed
         collapsed = collapsed.filter { nodes[$0] != nil }
         expandedExplicitly = expandedExplicitly.filter { nodes[$0] != nil }
-        if oldCollapsed != collapsed {
-            parent.onCollapsedKeysChange?(collapsed)
-        }
     }
 
     func refreshVisibleRows() {
@@ -1063,7 +1060,6 @@ final class OutlineTableCoordinator<Item>: NSObject, NSOutlineViewDataSource, NS
         if let node = notification.userInfo?["NSObject"] as? OutlineNode<Item> {
             collapsed.insert(node.key)
             expandedExplicitly.remove(node.key)
-            refreshCollapsedRow(node)
         }
         scheduleRestripe()
     }
@@ -1072,17 +1068,8 @@ final class OutlineTableCoordinator<Item>: NSObject, NSOutlineViewDataSource, NS
         if let node = notification.userInfo?["NSObject"] as? OutlineNode<Item> {
             collapsed.remove(node.key)
             expandedExplicitly.insert(node.key)
-            refreshCollapsedRow(node)
         }
         scheduleRestripe()
-    }
-
-    private func refreshCollapsedRow(_ node: OutlineNode<Item>) {
-        guard let outline else { return }
-        let row = outline.row(forItem: node)
-        guard row >= 0, outline.numberOfColumns > 0 else { return }
-        outline.reloadData(forRowIndexes: IndexSet(integer: row),
-                           columnIndexes: IndexSet(integersIn: 0..<outline.numberOfColumns))
     }
 
     private var restripeScheduled = false
@@ -1095,8 +1082,20 @@ final class OutlineTableCoordinator<Item>: NSObject, NSOutlineViewDataSource, NS
             guard let self else { return }
             self.restripeScheduled = false
             self.restripe()
-            self.parent.onCollapsedKeysChange?(self.collapsed)
+            self.reportCollapsed()
         }
+    }
+
+    /// The collapsed rows `onCollapsedKeysChange` was last given.
+    private var reportedCollapsed = Set<AnyHashable>()
+
+    /// Tells the owner which rows are collapsed, once per batch of changes (expanding a tree
+    /// collapses or expands each node) and only when they changed, since the owner may rebuild its
+    /// data for them. The rebuilt data then reloads the rows.
+    private func reportCollapsed() {
+        guard collapsed != reportedCollapsed else { return }
+        reportedCollapsed = collapsed
+        parent.onCollapsedKeysChange?(collapsed)
     }
 
     func outlineView(_ outlineView: NSOutlineView, typeSelectStringFor tableColumn: NSTableColumn?, item: Any) -> String? {
